@@ -8,6 +8,7 @@ const PARSE_APIS = {
   kuaishou: 'https://api.bugpk.com/api/kuaishou?url=',
   xiaohongshu: 'https://api.bugpk.com/api/xhs?url=',
 };
+const PARSE_AGG = 'https://api.bugpk.com/api/short_videos?url=';
 const UA = 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36';
 const UA_DESKTOP = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
@@ -73,6 +74,48 @@ async function bugpkParse(platform, link) {
   }
 }
 
+// Aggregation endpoint: works for Xiaohongshu where the specific
+// endpoint says login-needed, but it needs the FULL note URL
+// (short links must be expanded first).
+async function bugpkAgg(platform, link) {
+  const api = PARSE_AGG + encodeURIComponent(link) + '&platform=' + platform;
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 25000);
+  try {
+    const r = await fetch(api, { headers: { 'User-Agent': UA }, signal: ctrl.signal });
+    const data = await r.json().catch(() => null);
+    return { ok: r.ok && data && data.code === 200 && data.data, data: data && data.data, msg: (data && data.msg) || ('HTTP ' + r.status) };
+  } catch (e) {
+    return { ok: false, data: null, msg: '解析服务请求失败：' + (e.name || 'network error') };
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+// Follow HTTP redirects manually (short links answer GET with a 302;
+// a HEAD request just gets a 404 shell) and return the final URL.
+async function expandUrl(link, maxHops = 5) {
+  let current = link;
+  for (let i = 0; i < maxHops; i++) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 15000);
+    try {
+      const r = await fetch(current, { headers: { 'User-Agent': UA }, redirect: 'manual', signal: ctrl.signal });
+      const loc = r.headers.get('location');
+      if ([301, 302, 303, 307, 308].includes(r.status) && loc) {
+        current = new URL(loc, current).toString();
+        continue;
+      }
+      return current;
+    } catch (e) {
+      return current;
+    } finally {
+      clearTimeout(t);
+    }
+  }
+  return current;
+}
+
 async function scrapeXhs(link) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 20000);
@@ -133,13 +176,21 @@ module.exports = async (req, res) => {
   if (!link) return res.status(400).json({ code: 400, msg: '没有找到链接，请粘贴包含 https:// 的分享内容' });
   const platform = detectPlatform(link);
 
-  const parsed = await bugpkParse(platform, link);
-  if (parsed.ok) {
-    const out = normalizeData(parsed.data, platform);
-    if (out.type !== 'unknown' || out.images.length || out.videoUrl) return res.status(200).json(out);
-  }
   if (platform === 'xiaohongshu') {
-    const scraped = await scrapeXhs(link);
+    let full = link;
+    if (/xhslink\.(cn|com)/i.test(link)) full = await expandUrl(link);
+    full = full.replace(/^https?:\/\/(www\.)?rednote\.com/i, 'https://www.xiaohongshu.com');
+    const agg = await bugpkAgg(platform, full);
+    if (agg.ok) {
+      const out = normalizeData(agg.data, platform);
+      if (out.type !== 'unknown' || out.images.length || out.videoUrl) return res.status(200).json(out);
+    }
+    const parsed = await bugpkParse(platform, full);
+    if (parsed.ok) {
+      const out = normalizeData(parsed.data, platform);
+      if (out.type !== 'unknown' || out.images.length || out.videoUrl) return res.status(200).json(out);
+    }
+    const scraped = await scrapeXhs(full);
     if (scraped) {
       return res.status(200).json({
         code: 200,
@@ -155,7 +206,13 @@ module.exports = async (req, res) => {
         music: null,
       });
     }
-    return res.status(502).json({ code: 502, msg: '小红书笔记解析失败：该链接可能已过期或需要登录，请在小红书 App 里重新复制分享链接再试' });
+    return res.status(502).json({ code: 502, msg: '小红书笔记解析失败：解析服务说该作品不可访问或需要登录，请确认笔记是公开的、链接刚复制的，或换一条笔记再试' });
+  }
+
+  const parsed = await bugpkParse(platform, link);
+  if (parsed.ok) {
+    const out = normalizeData(parsed.data, platform);
+    if (out.type !== 'unknown' || out.images.length || out.videoUrl) return res.status(200).json(out);
   }
   return res.status(502).json({ code: 502, msg: '解析失败：' + (parsed.msg || '未知错误') });
 };
