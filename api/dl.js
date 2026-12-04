@@ -52,9 +52,10 @@ module.exports = async (req, res) => {
   }
   ext = ext.toLowerCase();
   const name = (req.query.name || 'kuaishou').replace(/[^\w\-\u4e00-\u9fa5]+/g, '_').slice(0, 60) || 'kuaishou';
+  const inline = req.query.inline === '1';
   res.writeHead(200, {
     'Content-Type': r.headers.get('content-type') || 'application/octet-stream',
-    'Content-Disposition': `attachment; filename="${name}.${ext}"; filename*=UTF-8''${encodeURIComponent(name)}.${ext}`,
+    ...(inline ? {} : { 'Content-Disposition': `attachment; filename="${name}.${ext}"; filename*=UTF-8''${encodeURIComponent(name)}.${ext}` }),
     ...(r.headers.get('content-length') ? { 'Content-Length': r.headers.get('content-length') } : {}),
   });
   const reader = r.body.getReader();
