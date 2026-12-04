@@ -3,13 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>快手解析下载</title>
+<title>快手 · 小红书解析下载</title>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #101014; color: #f2f2f5; }
   .wrap { max-width: 720px; margin: 0 auto; padding: 20px 16px 48px; }
   h1 { font-size: 22px; margin: 8px 0 4px; }
   .sub { color: #9a9aa5; font-size: 13px; margin-bottom: 16px; }
+  .input-bar { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+  .paste-btn { background: #26262e; color: #e8e8ec; border: 1px solid #33333d; border-radius: 8px; padding: 8px 16px; font-size: 14px; cursor: pointer; }
+  .paste-btn:active { background: #33333d; }
   textarea { width: 100%; min-height: 96px; border: 1px solid #33333d; border-radius: 10px; background: #1a1a20; color: #f2f2f5; padding: 12px; font-size: 15px; resize: vertical; }
   button { border: 0; border-radius: 10px; padding: 12px 20px; font-size: 16px; cursor: pointer; }
   .primary { background: #ff4d6d; color: #fff; width: 100%; margin-top: 12px; }
@@ -19,10 +22,14 @@
   .card { margin-top: 16px; background: #1a1a20; border: 1px solid #2c2c35; border-radius: 12px; padding: 16px; }
   .title { font-size: 17px; font-weight: 600; line-height: 1.5; }
   .meta { color: #9a9aa5; font-size: 13px; margin-top: 6px; }
-  .badge { display: inline-block; background: #ff4d6d; color: #fff; font-size: 12px; border-radius: 6px; padding: 2px 8px; margin-right: 8px; }
+  .badge { display: inline-block; background: #ff4d6d; color: #fff; font-size: 12px; border-radius: 6px; padding: 2px 8px; margin-right: 6px; }
+  .badge.plat { background: #3a3a44; }
   video { width: 100%; border-radius: 10px; margin-top: 12px; background: #000; max-height: 70vh; }
   .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
-  .grid img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; background: #26262e; }
+  .item { background: #26262e; border-radius: 10px; overflow: hidden; }
+  .item img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; background: #26262e; }
+  .dl-btn { display: block; text-align: center; padding: 8px 0; background: #ff4d6d; color: #fff; text-decoration: none; font-size: 14px; }
+  .dl-btn:active { background: #e63a5c; }
   .row { display: flex; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
   .row a { display: inline-block; background: #ff4d6d; color: #fff; text-decoration: none; border-radius: 10px; padding: 10px 16px; font-size: 15px; }
   .row a.ghost { background: #26262e; }
@@ -31,25 +38,39 @@
 </head>
 <body>
 <div class="wrap">
-  <h1>快手解析下载</h1>
-  <div class="sub">粘贴快手分享文字或链接，解析出视频或图片，直接下载。视频贴出视频，图片贴出图片。</div>
-  <textarea id="input" placeholder="粘贴快手分享内容，例如：https://v.kuaishou.com/xxxx 或整段分享文字"></textarea>
+  <h1>快手 · 小红书解析下载</h1>
+  <div class="sub">粘贴快手或小红书分享文字/链接，解析出视频或图片，直接下载。视频贴出视频，图片贴出图片。</div>
+  <div class="input-bar"><button class="paste-btn" id="pasteBtn" onclick="pasteClipboard()">粘贴剪贴板</button></div>
+  <textarea id="input" placeholder="粘贴分享内容，例如：https://v.kuaishou.com/xxxx 或 https://xhslink.com/xxxx 或整段分享文字"></textarea>
   <button class="primary" id="go" onclick="parse()">解析</button>
   <div class="msg" id="msg"></div>
   <div id="result"></div>
-  <div class="note">解析走第三方接口；部分作品受平台限制可能解析失败。下载经本站中转，不保存你的链接。</div>
+  <div class="note">解析走第三方接口；小红书分享链接会过期，解析失败时请在 App 里重新复制一条新鲜的分享链接再试。下载经本站中转，不保存你的链接。</div>
 </div>
 <script>
 const $ = (id) => document.getElementById(id);
 let last = null;
 
 function dlUrl(u, name) {
-  return '/dl?url=' + encodeURIComponent(u) + '&name=' + encodeURIComponent(name || 'kuaishou');
+  return '/dl?url=' + encodeURIComponent(u) + '&name=' + encodeURIComponent(name || 'media');
+}
+
+async function pasteClipboard() {
+  const ta = $('input');
+  try {
+    const text = await navigator.clipboard.readText();
+    ta.value = (text || '').trim();
+    $('msg').textContent = text ? '' : '剪贴板是空的';
+    if (text) ta.focus();
+  } catch (e) {
+    $('msg').textContent = '读不到剪贴板（浏览器没给权限），请点输入框手动粘贴';
+    ta.focus();
+  }
 }
 
 async function parse() {
   const text = $('input').value.trim();
-  if (!text) { $('msg').textContent = '请先粘贴快手分享内容'; return; }
+  if (!text) { $('msg').textContent = '请先粘贴分享内容'; return; }
   $('go').disabled = true;
   $('go').textContent = '解析中…';
   $('msg').textContent = '';
@@ -69,23 +90,25 @@ async function parse() {
 }
 
 function render(d) {
+  const plat = d.platform === 'xiaohongshu' ? '小红书' : '快手';
   const badge = d.type === 'video' ? '视频' : (d.type === 'image' ? '图片贴' : '作品');
   let html = '<div class="card">'
-    + '<div><span class="badge">' + badge + '</span><span class="title"></span></div>'
+    + '<div><span class="badge plat">' + plat + '</span><span class="badge">' + badge + '</span><span class="title"></span></div>'
     + '<div class="meta"></div>';
   if (d.videoUrl) {
     html += '<video src="' + esc(d.videoUrl) + '" controls playsinline preload="metadata"></video>'
-      + '<div class="row"><a href="' + dlUrl(d.videoUrl, d.title || 'kuaishou-video') + '">下载视频</a>'
+      + '<div class="row"><a href="' + dlUrl(d.videoUrl, d.title || 'video') + '">下载视频</a>'
       + '<a class="ghost" href="' + esc(d.videoUrl) + '" target="_blank" rel="noopener">在新窗口打开原地址</a></div>';
   }
   if (d.images && d.images.length) {
     html += '<div class="grid">' + d.images.map((u, i) =>
-      '<a href="' + dlUrl(u, (d.title || 'kuaishou') + '-' + (i + 1)) + '"><img src="' + esc(u) + '" loading="lazy" alt="图片' + (i + 1) + '"></a>'
+      '<div class="item"><a href="' + esc(u) + '" target="_blank" rel="noopener"><img src="' + esc(u) + '" loading="lazy" alt="图片' + (i + 1) + '"></a>'
+      + '<a class="dl-btn" href="' + dlUrl(u, (d.title || 'image') + '-' + (i + 1)) + '">下载</a></div>'
     ).join('') + '</div>'
       + '<div class="row"><button class="ghost" onclick="downloadAll()">全部下载（逐张）</button></div>';
   }
   if (d.music) {
-    html += '<div class="row"><a class="ghost" href="' + dlUrl(d.music, (d.title || 'kuaishou') + '-music') + '">下载背景音乐</a></div>';
+    html += '<div class="row"><a class="ghost" href="' + dlUrl(d.music, (d.title || 'media') + '-music') + '">下载背景音乐</a></div>';
   }
   html += '</div>';
   $('result').innerHTML = html;
@@ -99,7 +122,7 @@ function downloadAll() {
   last.images.forEach((u, i) => {
     setTimeout(() => {
       const a = document.createElement('a');
-      a.href = dlUrl(u, (last.title || 'kuaishou') + '-' + (i + 1));
+      a.href = dlUrl(u, (last.title || 'image') + '-' + (i + 1));
       a.click();
     }, i * 800);
   });
