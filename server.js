@@ -18,6 +18,7 @@ const PARSE_APIS = {
   kuaishou: 'https://api.bugpk.com/api/kuaishou?url=',
   xiaohongshu: 'https://api.bugpk.com/api/xhs?url=',
 };
+const PARSE_AGG = 'https://api.bugpk.com/api/short_videos?url=';
 const UA = 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36';
 const UA_DESKTOP = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 // Only proxy media from Kuaishou / Xiaohongshu CDN hosts.
@@ -97,6 +98,48 @@ async function bugpkParse(platform, link) {
   }
 }
 
+// Aggregation endpoint: works for Xiaohongshu where the specific
+// endpoint says login-needed, but it needs the FULL note URL
+// (short links must be expanded first).
+async function bugpkAgg(platform, link) {
+  const api = PARSE_AGG + encodeURIComponent(link) + '&platform=' + platform;
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 25000);
+  try {
+    const r = await fetch(api, { headers: { 'User-Agent': UA }, signal: ctrl.signal });
+    const data = await r.json().catch(() => null);
+    return { ok: r.ok && data && data.code === 200 && data.data, data: data && data.data, msg: (data && data.msg) || ('HTTP ' + r.status) };
+  } catch (e) {
+    return { ok: false, data: null, msg: '解析服务请求失败：' + (e.name || 'network error') };
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+// Follow HTTP redirects manually (short links answer GET with a 302;
+// a HEAD request just gets a 404 shell) and return the final URL.
+async function expandUrl(link, maxHops = 5) {
+  let current = link;
+  for (let i = 0; i < maxHops; i++) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 15000);
+    try {
+      const r = await fetch(current, { headers: { 'User-Agent': UA }, redirect: 'manual', signal: ctrl.signal });
+      const loc = r.headers.get('location');
+      if ([301, 302, 303, 307, 308].includes(r.status) && loc) {
+        current = new URL(loc, current).toString();
+        continue;
+      }
+      return current;
+    } catch (e) {
+      return current;
+    } finally {
+      clearTimeout(t);
+    }
+  }
+  return current;
+}
+
 // Fallback for Xiaohongshu when the parse API says login needed:
 // fetch the note page and pull image / video URLs out of the HTML.
 async function scrapeXhs(link) {
@@ -159,13 +202,21 @@ async function handleParse(req, res, query) {
   if (!link) return sendJson(res, 400, { code: 400, msg: '没有找到链接，请粘贴包含 https:// 的分享内容' });
   const platform = detectPlatform(link);
 
-  const parsed = await bugpkParse(platform, link);
-  if (parsed.ok) {
-    const out = normalizeData(parsed.data, platform);
-    if (out.type !== 'unknown' || out.images.length || out.videoUrl) return sendJson(res, 200, out);
-  }
   if (platform === 'xiaohongshu') {
-    const scraped = await scrapeXhs(link);
+    let full = link;
+    if (/xhslink\.(cn|com)/i.test(link)) full = await expandUrl(link);
+    full = full.replace(/^https?:\/\/(www\.)?rednote\.com/i, 'https://www.xiaohongshu.com');
+    const agg = await bugpkAgg(platform, full);
+    if (agg.ok) {
+      const out = normalizeData(agg.data, platform);
+      if (out.type !== 'unknown' || out.images.length || out.videoUrl) return sendJson(res, 200, out);
+    }
+    const parsed = await bugpkParse(platform, full);
+    if (parsed.ok) {
+      const out = normalizeData(parsed.data, platform);
+      if (out.type !== 'unknown' || out.images.length || out.videoUrl) return sendJson(res, 200, out);
+    }
+    const scraped = await scrapeXhs(full);
     if (scraped) {
       return sendJson(res, 200, {
         code: 200,
@@ -181,7 +232,13 @@ async function handleParse(req, res, query) {
         music: null,
       });
     }
-    return sendJson(res, 502, { code: 502, msg: '小红书笔记解析失败：该链接可能已过期或需要登录，请在小红书 App 里重新复制分享链接再试' });
+    return sendJson(res, 502, { code: 502, msg: '小红书笔记解析失败：解析服务说该作品不可访问或需要登录，请确认笔记是公开的、链接刚复制的，或换一条笔记再试' });
+  }
+
+  const parsed = await bugpkParse(platform, link);
+  if (parsed.ok) {
+    const out = normalizeData(parsed.data, platform);
+    if (out.type !== 'unknown' || out.images.length || out.videoUrl) return sendJson(res, 200, out);
   }
   return sendJson(res, 502, { code: 502, msg: '解析失败：' + (parsed.msg || '未知错误') });
 }
@@ -207,7 +264,10 @@ async function handleDownload(req, res, query) {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 60000);
     r = await fetch(u.toString(), {
-      headers: { 'User-Agent': UA, Referer: 'https://www.kuaishou.com/' },
+      headers: {
+        'User-Agent': UA,
+        Referer: host.endsWith('.xhscdn.com') || host.endsWith('.xiaohongshu.com') ? 'https://www.xiaohongshu.com/' : 'https://www.kuaishou.com/',
+      },
       signal: ctrl.signal,
     });
     clearTimeout(t);
@@ -215,7 +275,19 @@ async function handleDownload(req, res, query) {
     res.writeHead(502); return res.end('fetch failed');
   }
   if (!r.ok || !r.body) { res.writeHead(502); return res.end('upstream ' + r.status); }
-  const ext = (u.pathname.match(/\.(mp4|m4a|webp|jpg|jpeg|png|gif|webm|mov)$/i) || [null, 'bin'])[1].toLowerCase();
+  // xiaohongshu image URLs have no extension in the path; the format
+  // lives in the query (?imageView2/2/w/1080/format/jpg), so fall back
+  // to that and then to the upstream Content-Type.
+  let ext = (u.pathname.match(/\.(mp4|m4a|webp|jpg|jpeg|png|gif|webm|mov)$/i) || [])[1];
+  if (!ext) {
+    const f = u.search.match(/format\/(jpg|jpeg|png|webp|gif)/i);
+    if (f) ext = f[1].toLowerCase() === 'jpeg' ? 'jpg' : f[1].toLowerCase();
+  }
+  if (!ext) {
+    const ct = (r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov', 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3' }[ct] || 'bin';
+  }
+  ext = ext.toLowerCase();
   const name = (query.get('name') || 'media').replace(/[^\w\-\u4e00-\u9fa5]+/g, '_').slice(0, 60) || 'media';
   res.writeHead(200, {
     'Content-Type': r.headers.get('content-type') || 'application/octet-stream',
