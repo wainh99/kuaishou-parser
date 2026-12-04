@@ -108,18 +108,18 @@ function render(d) {
     + '<div class="meta"></div>';
   if (d.videoUrl) {
     html += '<video src="' + esc(d.videoUrl) + '" controls playsinline preload="metadata"></video>'
-      + '<div class="row"><a href="' + dlUrl(d.videoUrl, d.title || 'video') + '">下载视频</a>'
+      + '<div class="row"><a href="' + dlUrl(d.videoUrl, d.title || 'video') + '" download>下载视频</a>'
       + '<a class="ghost" href="' + esc(d.videoUrl) + '" target="_blank" rel="noopener">在新窗口打开原地址</a></div>';
   }
   if (d.images && d.images.length) {
     html += '<div class="grid">' + d.images.map((u, i) =>
       '<div class="item"><a href="' + esc(thumbUrl(u)) + '" target="_blank" rel="noopener"><img src="' + esc(thumbUrl(u)) + '" loading="lazy" alt="图片' + (i + 1) + '"></a>'
-      + '<a class="dl-btn" href="' + dlUrl(u, (d.title || 'image') + '-' + (i + 1)) + '">下载</a></div>'
+      + '<a class="dl-btn" href="' + dlUrl(u, (d.title || 'image') + '-' + (i + 1)) + '" download>下载</a></div>'
     ).join('') + '</div>'
       + '<div class="row"><button class="ghost" onclick="downloadAll()">全部下载（逐张）</button></div>';
   }
   if (d.music) {
-    html += '<div class="row"><a class="ghost" href="' + dlUrl(d.music, (d.title || 'media') + '-music') + '">下载背景音乐</a></div>';
+    html += '<div class="row"><a class="ghost" href="' + dlUrl(d.music, (d.title || 'media') + '-music') + '" download>下载背景音乐</a></div>';
   }
   html += '</div>';
   $('result').innerHTML = html;
@@ -134,7 +134,14 @@ function downloadAll() {
     setTimeout(() => {
       const a = document.createElement('a');
       a.href = dlUrl(u, (last.title || 'image') + '-' + (i + 1));
+      a.download = '';
+      // The anchor must be in the document and carry the download
+      // attribute: clicking a detached anchor navigates the current
+      // tab to /dl instead of downloading, and the first navigation
+      // kills the page before the rest can run.
+      document.body.appendChild(a);
       a.click();
+      setTimeout(() => a.remove(), 1000);
     }, i * 800);
   });
 }
