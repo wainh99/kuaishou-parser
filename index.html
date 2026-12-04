@@ -55,6 +55,17 @@ function dlUrl(u, name) {
   return '/dl?url=' + encodeURIComponent(u) + '&name=' + encodeURIComponent(name || 'media');
 }
 
+// xiaohongshu's CDN (xhscdn.com) returns 403 when the page's own
+// domain is sent as Referer, so thumbnails of xhs images go through
+// our /dl proxy in inline mode (the proxy sends a xiaohongshu Referer).
+function thumbUrl(u) {
+  try {
+    const host = new URL(u).hostname.toLowerCase();
+    if (host.endsWith('.xhscdn.com')) return '/dl?url=' + encodeURIComponent(u) + '&inline=1';
+  } catch (e) { /* fall through to the direct URL */ }
+  return u;
+}
+
 async function pasteClipboard() {
   const ta = $('input');
   try {
@@ -102,7 +113,7 @@ function render(d) {
   }
   if (d.images && d.images.length) {
     html += '<div class="grid">' + d.images.map((u, i) =>
-      '<div class="item"><a href="' + esc(u) + '" target="_blank" rel="noopener"><img src="' + esc(u) + '" loading="lazy" alt="图片' + (i + 1) + '"></a>'
+      '<div class="item"><a href="' + esc(thumbUrl(u)) + '" target="_blank" rel="noopener"><img src="' + esc(thumbUrl(u)) + '" loading="lazy" alt="图片' + (i + 1) + '"></a>'
       + '<a class="dl-btn" href="' + dlUrl(u, (d.title || 'image') + '-' + (i + 1)) + '">下载</a></div>'
     ).join('') + '</div>'
       + '<div class="row"><button class="ghost" onclick="downloadAll()">全部下载（逐张）</button></div>';
