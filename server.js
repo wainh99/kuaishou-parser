@@ -289,9 +289,10 @@ async function handleDownload(req, res, query) {
   }
   ext = ext.toLowerCase();
   const name = (query.get('name') || 'media').replace(/[^\w\-\u4e00-\u9fa5]+/g, '_').slice(0, 60) || 'media';
+  const inline = query.get('inline') === '1';
   res.writeHead(200, {
     'Content-Type': r.headers.get('content-type') || 'application/octet-stream',
-    'Content-Disposition': `attachment; filename="${name}.${ext}"; filename*=UTF-8''${encodeURIComponent(name)}.${ext}`,
+    ...(inline ? {} : { 'Content-Disposition': `attachment; filename="${name}.${ext}"; filename*=UTF-8''${encodeURIComponent(name)}.${ext}` }),
     ...(r.headers.get('content-length') ? { 'Content-Length': r.headers.get('content-length') } : {}),
   });
   // Stream through; never buffer the whole file in memory.
