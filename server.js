@@ -290,9 +290,15 @@ async function handleDownload(req, res, query) {
   ext = ext.toLowerCase();
   const name = (query.get('name') || 'media').replace(/[^\w\-\u4e00-\u9fa5]+/g, '_').slice(0, 60) || 'media';
   const inline = query.get('inline') === '1';
+  // Node rejects non-Latin1 characters in header values: a Chinese
+  // filename in filename="..." throws ERR_INVALID_CHAR and crashes
+  // the whole function (500 FUNCTION_INVOCATION_FAILED). Keep the
+  // plain filename ASCII-only; the real name rides in filename*
+  // (percent-encoded, so it is ASCII and safe).
+  const asciiName = name.replace(/[^\x20-\x7E]/g, '').replace(/"/g, '').trim() || 'media';
   res.writeHead(200, {
     'Content-Type': r.headers.get('content-type') || 'application/octet-stream',
-    ...(inline ? {} : { 'Content-Disposition': `attachment; filename="${name}.${ext}"; filename*=UTF-8''${encodeURIComponent(name)}.${ext}` }),
+    ...(inline ? {} : { 'Content-Disposition': `attachment; filename="${asciiName}.${ext}"; filename*=UTF-8''${encodeURIComponent(name)}.${ext}` }),
     ...(r.headers.get('content-length') ? { 'Content-Length': r.headers.get('content-length') } : {}),
   });
   // Stream through; never buffer the whole file in memory.
