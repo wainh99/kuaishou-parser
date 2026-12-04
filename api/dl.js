@@ -27,7 +27,10 @@ module.exports = async (req, res) => {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 60000);
     r = await fetch(u.toString(), {
-      headers: { 'User-Agent': UA, Referer: 'https://www.kuaishou.com/' },
+      headers: {
+        'User-Agent': UA,
+        Referer: host.endsWith('.xhscdn.com') || host.endsWith('.xiaohongshu.com') ? 'https://www.xiaohongshu.com/' : 'https://www.kuaishou.com/',
+      },
       signal: ctrl.signal,
     });
     clearTimeout(t);
@@ -35,7 +38,19 @@ module.exports = async (req, res) => {
     res.writeHead(502); return res.end('fetch failed');
   }
   if (!r.ok || !r.body) { res.writeHead(502); return res.end('upstream ' + r.status); }
-  const ext = (u.pathname.match(/\.(mp4|m4a|webp|jpg|jpeg|png|gif|webm|mov)$/i) || [null, 'bin'])[1].toLowerCase();
+  // xiaohongshu image URLs have no extension in the path; the format
+  // lives in the query (?imageView2/2/w/1080/format/jpg), so fall back
+  // to that and then to the upstream Content-Type.
+  let ext = (u.pathname.match(/\.(mp4|m4a|webp|jpg|jpeg|png|gif|webm|mov)$/i) || [])[1];
+  if (!ext) {
+    const f = u.search.match(/format\/(jpg|jpeg|png|webp|gif)/i);
+    if (f) ext = f[1].toLowerCase() === 'jpeg' ? 'jpg' : f[1].toLowerCase();
+  }
+  if (!ext) {
+    const ct = (r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov', 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3' }[ct] || 'bin';
+  }
+  ext = ext.toLowerCase();
   const name = (req.query.name || 'kuaishou').replace(/[^\w\-\u4e00-\u9fa5]+/g, '_').slice(0, 60) || 'kuaishou';
   res.writeHead(200, {
     'Content-Type': r.headers.get('content-type') || 'application/octet-stream',
